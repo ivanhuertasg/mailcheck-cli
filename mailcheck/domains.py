@@ -242,6 +242,44 @@ PLACEHOLDER_LOCAL_PARTS = frozenset(
     }
 )
 
+# Typos frecuentes -> dominio correcto. Solo entradas inequívocas.
+DOMAIN_TYPOS = {
+    "gmial.com": "gmail.com",
+    "gmai.com": "gmail.com",
+    "gamil.com": "gmail.com",
+    "gmal.com": "gmail.com",
+    "gnail.com": "gmail.com",
+    "gmail.co": "gmail.com",
+    "gmail.con": "gmail.com",
+    "gmail.cm": "gmail.com",
+    "gmail.om": "gmail.com",
+    "gmailc.om": "gmail.com",
+    "hotmial.com": "hotmail.com",
+    "hotmal.com": "hotmail.com",
+    "hotmil.com": "hotmail.com",
+    "hotamil.com": "hotmail.com",
+    "hotmail.co": "hotmail.com",
+    "hotmail.con": "hotmail.com",
+    "yaho.com": "yahoo.com",
+    "yahooo.com": "yahoo.com",
+    "yhoo.com": "yahoo.com",
+    "yahoo.con": "yahoo.com",
+    "outlok.com": "outlook.com",
+    "outloo.com": "outlook.com",
+    "outlook.con": "outlook.com",
+    "iclod.com": "icloud.com",
+    "icloud.co": "icloud.com",
+}
+
+# Dominios objetivo para la detección de typos por distancia de edición.
+TYPO_TARGET_DOMAINS = (
+    "gmail.com",
+    "hotmail.com",
+    "yahoo.com",
+    "outlook.com",
+    "icloud.com",
+)
+
 PLACEHOLDER_DOMAINS = frozenset(
     {"example.com", "example.org", "example.net", "example.edu", "example.co.uk", "example.es"}
 )

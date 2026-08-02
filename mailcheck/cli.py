@@ -81,12 +81,14 @@ def _cmd_check(args: argparse.Namespace) -> int:
     table.add_column("Reason")
     table.add_column("Score")
     table.add_column("Catch-all")
+    table.add_column("Suggestion")
     table.add_row(
         result.email,
         result.status,
         result.reason,
         str(result.score),
         "si" if result.catch_all else "no",
+        result.suggestion or "-",
     )
     console.print(table)
 
@@ -152,7 +154,7 @@ def _cmd_bulk(args: argparse.Namespace) -> int:
 
     results = asyncio.run(_run())
 
-    new_fieldnames = fieldnames + ["mc_status", "mc_reason", "mc_score", "mc_catch_all"]
+    new_fieldnames = fieldnames + ["mc_status", "mc_reason", "mc_score", "mc_catch_all", "mc_suggestion"]
     with open(args.output, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=new_fieldnames)
         writer.writeheader()
@@ -162,6 +164,7 @@ def _cmd_bulk(args: argparse.Namespace) -> int:
             out["mc_reason"] = result.reason
             out["mc_score"] = result.score
             out["mc_catch_all"] = "si" if result.catch_all else "no"
+            out["mc_suggestion"] = result.suggestion or ""
             writer.writerow(out)
 
     total = len(results)

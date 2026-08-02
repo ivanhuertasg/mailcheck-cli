@@ -11,10 +11,12 @@ import dns.resolver
 
 from .domains import (
     DISPOSABLE_DOMAINS,
+    DOMAIN_TYPOS,
     FREE_EMAIL_DOMAINS,
     PLACEHOLDER_DOMAINS,
     PLACEHOLDER_LOCAL_PARTS,
     ROLE_PREFIXES,
+    TYPO_TARGET_DOMAINS,
 )
 
 EMAIL_REGEX = re.compile(
@@ -33,7 +35,10 @@ def _normalize_domain(value: str | None) -> str | None:
     hostname = urlsplit(value).hostname
     if not hostname:
         return None
-    normalized = hostname.lower().strip("www.").strip(".")
+    normalized = hostname.lower().strip(".")
+    # removeprefix, no strip(): strip("www.") borra cualquier 'w' o '.' de los
+    # extremos ("web.empresa.es" -> "eb.empresa.es", "wow.com" -> "ow.com").
+    normalized = normalized.removeprefix("www.")
     return normalized or None
 
 
@@ -52,6 +57,59 @@ def clear_dns_cache() -> None:
     _SMTP_CACHE.clear()
 
 
+def _edit_distance_leq_1(a: str, b: str) -> bool:
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la > lb:
+        a, b, la, lb = b, a, lb, la
+    i = j = 0
+    edited = False
+    while i < la and j < lb:
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+            continue
+        if edited:
+            return False
+        edited = True
+        if la == lb:
+            i += 1
+        j += 1
+    return True
+
+
+def _is_disposable(domain: str) -> bool:
+    parts = domain.split(".")
+    return any(".".join(parts[i:]) in DISPOSABLE_DOMAINS for i in range(len(parts)))
+
+
+def _looks_random(local: str) -> bool:
+    # Cuenta alternancias letra<->dígito: los buzones tecleados al azar
+    # ("a8f3k2j9x7q1") alternan mucho; "juan.perez2024" apenas.
+    runs = 0
+    prev = None
+    for ch in local:
+        kind = "d" if ch.isdigit() else "a" if ch.isalpha() else None
+        if kind and prev and kind != prev:
+            runs += 1
+        prev = kind or prev
+    return runs >= 5
+
+
+def _suggest_domain(domain: str) -> str | None:
+    if domain in DOMAIN_TYPOS:
+        return DOMAIN_TYPOS[domain]
+    if domain in FREE_EMAIL_DOMAINS or domain in DISPOSABLE_DOMAINS:
+        return None
+    for target in TYPO_TARGET_DOMAINS:
+        if _edit_distance_leq_1(domain, target):
+            return target
+    return None
+
+
 @dataclass
 class VerificationResult:
     email: str
@@ -59,6 +117,7 @@ class VerificationResult:
     reason: str
     score: int
     catch_all: bool = False
+    suggestion: str | None = None
 
 
 class EmailVerifier:
@@ -80,17 +139,35 @@ class EmailVerifier:
         local = email.split("@", 1)[0].lower()
         domain = email.split("@", 1)[1].lower()
 
-        if domain in DISPOSABLE_DOMAINS:
+        # Límites RFC 5321: local-part <= 64, dominio <= 255; sin puntos
+        # consecutivos ni en los extremos del local part.
+        if len(local) > 64 or len(domain) > 255:
+            return VerificationResult(email, "invalid", "invalid_format", 0)
+        if ".." in local or local.startswith(".") or local.endswith("."):
+            return VerificationResult(email, "invalid", "invalid_format", 0)
+
+        suggested = _suggest_domain(domain)
+        if suggested:
+            return VerificationResult(
+                email, "risky", "domain_typo", 15, suggestion=f"{local}@{suggested}"
+            )
+
+        if _is_disposable(domain):
             return VerificationResult(email, "invalid", "disposable", 5)
 
         if local in PLACEHOLDER_LOCAL_PARTS or domain in PLACEHOLDER_DOMAINS:
             return VerificationResult(email, "invalid", "placeholder", 10)
 
         mx = _MX_CACHE.get(domain) or await asyncio.to_thread(self._resolve_mx, domain)
-        _MX_CACHE[domain] = mx
+        # No cachear errores: un timeout puntual no debe contaminar el resto del lote.
+        if mx != "error":
+            _MX_CACHE[domain] = mx
 
         if mx == "no_mx":
             return VerificationResult(email, "invalid", "missing_mx", 0)
+
+        if mx == "error":
+            return VerificationResult(email, "risky", "dns_error", 60)
 
         catch_all = False
         if self.check_smtp and mx == "has_mx":
@@ -111,7 +188,12 @@ class EmailVerifier:
                 email, "risky", "role_account_without_domain_match", 40, catch_all
             )
 
-        return VerificationResult(email, "valid", "ok", 100, catch_all)
+        if _looks_random(local):
+            return VerificationResult(email, "risky", "suspicious_local_part", 50, catch_all)
+
+        # En dominios catch-all el servidor acepta cualquier buzón: no podemos
+        # confirmar que este exista, así que el score baja.
+        return VerificationResult(email, "valid", "ok", 80 if catch_all else 100, catch_all)
 
     def _resolve_mx(self, domain: str) -> str:
         try:
